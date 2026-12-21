@@ -6,6 +6,12 @@ Pipeline de dados para integrar contratos, empenhos e ordens bancárias do Cear�
 
 ![Arquitetura do lakehouse](imgs/arquitetura-diagrama.svg)
 
+## Decisão de engenharia demonstrável
+
+Este projeto foi desenvolvido em equipe. Minha [contribuição ao MERGE da Silver](https://github.com/jaimejrs/lakehouse-transparencia-ceara/commit/b6186d9be6648b658215d8c8b01616c94b91da54) impede que o reprocessamento de um lote antigo sobrescreva uma atualização mais recente. O [teste de regressão](tests/test_silver_job_spark.py) carrega um nome em 20/07, reprocessa um lote de 10/07 e verifica que o valor mais recente permanece. Outro teste confirma que executar o mesmo lote duas vezes não duplica linhas.
+
+Na validação de 28/07/2026, as quatro tabelas Silver somavam **2.997.558 registros**. O catálogo documenta **62 testes dbt**. Esses números descrevem aquela execução e o catálogo completo, respectivamente.
+
 ## O que o projeto entrega
 
 - **Ingestão incremental:** contratos da API Ceará Transparente e tabelas de empenhos, ordens bancárias e unidades gestoras de um PostgreSQL de origem, com paginação, processamento em lotes, watermark e validação.
