@@ -1,16 +1,22 @@
 # Lakehouse de transparência pública do Ceará
 
-Pipeline de dados para integrar contratos, empenhos e ordens bancárias do Ceará em uma base analítica consultável. A solução ingere dados de uma API pública e de PostgreSQL, preserva o histórico bruto, aplica deduplicação incremental, constrói um modelo dimensional e disponibiliza análises financeiras, detecção de anomalias e previsão de pagamentos.
+Integramos dados públicos de contratos, empenhos e ordens bancárias do Ceará em uma base analítica consultável (API pública + PostgreSQL → Bronze HDFS → Silver PySpark/Iceberg → Gold dbt/Trino → ML e painéis).
 
 ![CI](https://github.com/jaimejrs/lakehouse-transparencia-ceara/actions/workflows/ci.yml/badge.svg)
 
-![Arquitetura do lakehouse](imgs/arquitetura-diagrama.svg)
-
 ## Decisão de engenharia demonstrável
 
-Este projeto foi desenvolvido em equipe. Minha [contribuição ao MERGE da Silver](https://github.com/jaimejrs/lakehouse-transparencia-ceara/commit/b6186d9be6648b658215d8c8b01616c94b91da54) impede que o reprocessamento de um lote antigo sobrescreva uma atualização mais recente. O [teste de regressão](tests/test_silver_job_spark.py) carrega um nome em 20/07, reprocessa um lote de 10/07 e verifica que o valor mais recente permanece. Outro teste confirma que executar o mesmo lote duas vezes não duplica linhas.
+Este projeto foi desenvolvido em equipe. Corrigi a regra de atualização em PySpark e Apache Iceberg ([commit `b6186d9`](https://github.com/jaimejrs/lakehouse-transparencia-ceara/commit/b6186d9be6648b658215d8c8b01616c94b91da54) em [`src/spark_jobs/silver_job.py`](src/spark_jobs/silver_job.py#L225-L241)) para impedir que um lote antigo sobrescrevesse dados mais recentes. Os [testes de reprocessamento](tests/test_silver_job_spark.py#L168-L230) verificam se uma carga repetida mantém a contagem, se o registro de `2026-07-20` sobrevive à chegada de um lote antigo de `2026-07-10` e se um reprocessamento da mesma data (`>=`) atualiza o valor corrigido.
 
-Na validação de 28/07/2026, as quatro tabelas Silver somavam **2.997.558 registros**. O catálogo documenta **62 testes dbt**. Esses números descrevem aquela execução e o catálogo completo, respectivamente.
+**Métricas de validação vs. testes em CI:**
+
+| Origem | O que mede | Resultado registrado |
+|---|---|---|
+| Validação do ambiente (`28/07/2026`) | Retrato da camada Silver (4 tabelas) | **2.997.558 linhas** somadas (**216.358 contratos**, 1.376.379 empenhos, 1.399.810 ordens bancárias e 5.011 unidades gestoras) |
+| Catálogo dbt ([`documentacao/testes-dbt.md`](documentacao/testes-dbt.md)) | Testes catalogados entre fontes, modelos e regras | **62 testes dbt catalogados** |
+| GitHub Actions ([CI](.github/workflows/ci.yml) · [execução de referência](https://github.com/jaimejrs/lakehouse-transparencia-ceara/actions/runs/30700953268)) | Verificação automatizada a cada push/PR | `ruff` (lint/format), testes unitários Python, smoke test do Streamlit, testes Spark+Iceberg (`MERGE INTO`), `dbt parse` e `dbt build` com dados sintéticos mínimos em Trino+Iceberg+HMS efêmeros |
+
+![Arquitetura do lakehouse](imgs/arquitetura-diagrama.svg)
 
 ## O que o projeto entrega
 
@@ -39,7 +45,33 @@ Em uma validação registrada em **28/07/2026**, o ambiente do projeto continha,
 
 A junção direta entre contratos da API e empenhos do PostgreSQL **não é garantida por uma chave única comum**. O projeto usa dimensões confiáveis para análise e trata vínculos entre processos/contratos como enriquecimento sujeito à cobertura documentada no [dicionário de dados](documentacao/dicionario-dados.md). Os scores de anomalia são sinais para investigação, não conclusões de irregularidade.
 
-## Executar localmente
+## Demonstração sem o PostgreSQL de origem (Spark + Iceberg)
+
+É possível validar a normalização e a guarda de reprocessamento do `MERGE INTO` sem subir Airflow, HDFS, Hive Metastore ou o PostgreSQL de origem, reproduzindo exatamente os pré-requisitos do job [`spark-tests`](.github/workflows/ci.yml#L99-L119) da CI (**Java 17**, **Python 3.11** e **PySpark 3.5.3**):
+
+```bash
+python3.11 -m venv .venv-spark
+source .venv-spark/bin/activate
+pip install pandas==2.2.2 python-dotenv==1.0.1 pytest==8.2.2 pyspark==3.5.3
+pytest -q tests/test_silver_job_spark.py
+```
+
+No Windows sem `HADOOP_HOME`/`winutils.exe`, o mesmo teste pode ser executado em container Linux (com acesso à internet na primeira execução para baixar o runtime Maven do Iceberg):
+
+```bash
+docker run --rm -v "$(pwd):/app" -w /app python:3.11-slim-bookworm bash -c \
+  "apt-get update -qq && apt-get install -y -qq openjdk-17-jre-headless procps >/dev/null && \
+   pip install -q pandas==2.2.2 python-dotenv==1.0.1 pytest==8.2.2 pyspark==3.5.3 && \
+   pytest -q tests/test_silver_job_spark.py"
+```
+
+Confirme na saída do `pytest` que os testes de integração **executaram e passaram** (`passed`, sem `skipped` por ausência do `pyspark`). A suíte demonstra com Spark local + catálogo Iceberg em disco temporário:
+
+- **Idempotência:** duas cargas idênticas de `unidade_gestora` mantêm exatamente **2 linhas** (`test_reprocessing_same_batch_keeps_row_count_stable`);
+- **Proteção contra lote atrasado:** após carregar `2026-07-20` (`NOME NOVO`) e reprocessar `2026-07-10` (`NOME ANTIGO`), o nome de `2026-07-20` é preservado (`test_reprocessing_older_data_extracao_does_not_overwrite_newer_row`);
+- **Reprocessamento na mesma data (`>=`):** dois valores divergentes na mesma `data_extracao` (`2026-07-20`) atualizam o registro, refletindo a granularidade diária da partição (`test_same_data_extracao_with_diverging_value_updates_row`).
+
+## Executar localmente (stack completa)
 
 **Pré-requisitos:** Docker Compose, acesso ao PostgreSQL de origem e credenciais adequadas para a fonte. A API de contratos é pública. O relatório narrativo requer `OPENAI_API_KEY`; as outras etapas devem ser configuradas conforme o ambiente. O stack completo usa vários serviços e exige recursos de máquina compatíveis.
 

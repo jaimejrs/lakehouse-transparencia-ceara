@@ -252,3 +252,24 @@ class TestMergeIdempotency:
         rows = spark.table(fqn).collect()
         assert len(rows) == 1
         assert rows[0]["titulo"] == "NOME ATUALIZADO"
+
+    def test_same_data_extracao_with_diverging_value_updates_row(self, spark):
+        """A guarda do MERGE usa `s._data_extracao >= t._data_extracao` porque a
+        granularidade da partição Bronze/Silver é diária (`DATE`): reprocessar a
+        mesma data com uma correção de valor deve substituir o registro anterior."""
+        source = "unidade_gestora"
+        fqn = spark_session.table_fqn(source)
+        if spark.catalog.tableExists(fqn):
+            spark.sql(f"DROP TABLE {fqn}")
+        spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {spark_session.CATALOG}.{spark_session.NAMESPACE}")
+
+        primeira = spark.createDataFrame([Row(codigo="1", ano=2026, titulo="NOME ORIGINAL")])
+        corrigida = spark.createDataFrame([Row(codigo="1", ano=2026, titulo="NOME CORRIGIDO")])
+
+        silver_job.write_source(spark, source, primeira, "2026-07-20")
+        silver_job.write_source(spark, source, corrigida, "2026-07-20")
+
+        rows = spark.table(fqn).collect()
+        assert len(rows) == 1
+        assert rows[0]["titulo"] == "NOME CORRIGIDO"
+        assert str(rows[0]["_data_extracao"]) == "2026-07-20"
