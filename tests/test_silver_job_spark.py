@@ -1,22 +1,4 @@
-"""Testes do job PySpark da Silver (normalização + idempotência do MERGE INTO).
-
-Item 8 de docs/06-analise-critica.md: "sem teste de idempotência / testes dos
-jobs Spark e dbt". Roda uma SparkSession local de verdade (`local[1]`), com
-Iceberg em catálogo `hadoop` (diretório temporário, sem Hive Metastore/HDFS) —
-mesma engine de produção, sem a infraestrutura externa. Requer `pyspark`
-instalado (não faz parte da suíte leve padrão — ver `.github/workflows/ci.yml`,
-job `spark-tests`) e Java na máquina.
-
-Rodando local no Windows (não é preciso no CI, que é Linux):
-  - Precisa de `winutils.exe`/`hadoop.dll` (ex: github.com/cdarlint/winutils) +
-    `HADOOP_HOME` apontando pra pasta que os contém, senão o Spark nem inicia
-    (`HADOOP_HOME and hadoop.home.dir are unset`).
-  - Precisa de `PYSPARK_PYTHON`/`PYSPARK_DRIVER_PYTHON` apontando pro
-    `python.exe` do venv — sem isso, o worker do Spark tenta rodar o `python`
-    genérico do PATH, que no Windows costuma ser o stub da Microsoft Store
-    ("Python não foi encontrado..."), e todo `.collect()`/`.count()` falha com
-    `Python worker failed to connect back`.
-"""
+"""Testes do job PySpark da Silver (normalização + idempotência do MERGE INTO)."""
 
 import os
 
